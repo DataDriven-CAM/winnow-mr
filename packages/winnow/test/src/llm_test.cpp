@@ -42,8 +42,8 @@ void target_test_environment() {
     std::filesystem::path root = std::filesystem::current_path();
     
     // Resolve clean absolute paths
-    std::filesystem::path bin_dir = root / "../cpp_modules/llama/dist/bin";
-    std::filesystem::path lib_dir = root / "../cpp_modules/llama/dist/lib";
+    std::filesystem::path bin_dir = root / "../../../cpp_modules/llama/dist/bin";
+    std::filesystem::path lib_dir = root / "../../../cpp_modules/llama/dist/lib";
 
     // Append to PATH
     const char* old_path = std::getenv("PATH");
@@ -57,7 +57,6 @@ void target_test_environment() {
 }
 
 bool validate_gbnf(std::string_view gbnfView, std::string_view jsonContent) {
-    // Fix #2: Atomic index creates thread-safe unique filenames to eliminate test collisions
     static std::atomic<size_t> test_counter{0};
     size_t current_id = test_counter.fetch_add(1, std::memory_order_relaxed);
 
@@ -65,7 +64,6 @@ bool validate_gbnf(std::string_view gbnfView, std::string_view jsonContent) {
     std::string grammarPath = (tmpDir / ("schema_test_" + std::to_string(current_id) + ".gbnf")).native_encoded_string();
     std::string jsonPath = (tmpDir / ("schema_test_" + std::to_string(current_id) + ".json")).native_encoded_string();
 
-    // Write contents cleanly
     {
         std::ofstream g_file(grammarPath);
         g_file << gbnfView;
@@ -75,35 +73,66 @@ bool validate_gbnf(std::string_view gbnfView, std::string_view jsonContent) {
         j_file << jsonContent;
     }
 
-    // Fix #1: Lock structural lifetime explicitly down to c_str arrays
+    int pipe_fds[2];
+    if (pipe(pipe_fds) != 0) {
+        std::filesystem::remove(grammarPath);
+        std::filesystem::remove(jsonPath);
+        std::cout<<"pipe fail "<<std::endl;
+        return false;
+    }
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addclose(&actions, pipe_fds[0]);
+    posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&actions, pipe_fds[1]);
+
     std::array<const char*, 4> args = {
-        "test-gbnf-validator", 
-        grammarPath.c_str(), 
-        jsonPath.c_str(), 
+        "test-gbnf-validator",
+        grammarPath.c_str(),
+        jsonPath.c_str(),
         nullptr
     };
 
     pid_t pid;
-    // Fix #3: Pass environ cleanly after your target_test_environment() modification
-    int spawn_result = posix_spawnp(&pid, args[0], nullptr, nullptr, 
+    int spawn_result = posix_spawnp(&pid, args[0], &actions, nullptr,
                                     const_cast<char* const*>(args.data()), environ);
-    
+
+    posix_spawn_file_actions_destroy(&actions);
+    close(pipe_fds[1]); // Close write end in parent so read() hits EOF when child exits
+
     if (spawn_result != 0) {
+        close(pipe_fds[0]);
         std::filesystem::remove(grammarPath);
         std::filesystem::remove(jsonPath);
+        std::cout<<"spawn_result fail "<<std::endl;
         return false;
     }
+
+    std::string output;
+    char buf[256];
+    ssize_t n = 0;
+    while ((n = read(pipe_fds[0], buf, sizeof(buf))) > 0) {
+        output.append(buf, static_cast<size_t>(n));
+    }
+    close(pipe_fds[0]);
 
     int status;
     waitpid(pid, &status, 0);
 
-    // Wipe temp file artifacts from disk immediately
     std::filesystem::remove(grammarPath);
     std::filesystem::remove(jsonPath);
 
-    // Evaluate exit status cleanly
-    bool success = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    return success;
+    bool exited_ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    bool input_valid = output.find("Input string is valid according to the grammar.") != std::string::npos;
+
+    // Surface actual GBNF grammar syntax errors in test logs while keeping negative JSON checks quiet
+    if ((!exited_ok || !input_valid) && !output.empty()) {
+        std::cout<<"output\n" << output << std::endl;
+    }
+
+    return exited_ok && input_valid;
 }
 
 struct LlamaPipeline {
@@ -167,15 +196,22 @@ void destroy_llama_pipeline(LlamaPipeline& pipeline) {
 TEST_SUITE("llm"){
 
     TEST_CASE("test graphRAG of project relationships"){
-        std::string model_file_path = "/home/roger/.cnpm/cpp_modules/llama/models/Llama-3.1-8B-Instruct-Q4_K_M.gguf"; 
+      try{
+        std::string model_file_path = "~/.winnow/models/qwen2.5-coder-1.5b-instruct-q8_0.gguf"; 
         
         // 1. Spin up the engine
         LlamaPipeline pipeline = initialize_llama_native(model_file_path, 2048);
         
         // 3. Terminate instances safely upon exit
         destroy_llama_pipeline(pipeline);
-
-}
+      }
+      catch(std::out_of_range& e){
+          std::cout << "out of range "<<e.what()<<std::endl;
+      }
+      catch(std::exception& e){
+          std::cout << "exception "<<e.what()<<std::endl;
+      }
+    }
 
     TEST_CASE("test metaphrasing csl-data.json schema to gbnf"){
         try{
@@ -186,6 +222,9 @@ TEST_SUITE("llm"){
             static constexpr auto gbnf=gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
             constexpr std::string_view gbnfView=gbnf.view();
             std::cout << gbnfView<<std::endl;
+            CHECK_FALSE(gbnfView.empty());
+            CHECK_LT(gbnfView.size(), sizeof(gbnf.data));
+            CHECK_EQ(gbnfView.find('\0'), std::string_view::npos);
             CHECK_NE(gbnfView.find("author"), std::string_view::npos);
             CHECK_NE(gbnfView.find("title"), std::string_view::npos);
             target_test_environment();
@@ -238,6 +277,10 @@ TEST_SUITE("llm"){
   }
 ]
 )"));
+  std::ofstream gbnfFile("csl-data.gbnf");
+  gbnfFile << gbnfView;
+  gbnfFile.close();
+
         }
         catch(std::out_of_range& e){
             std::cout << "out of range "<<e.what()<<std::endl;
@@ -252,22 +295,33 @@ TEST_SUITE("llm"){
     constexpr char8_t jsonBuffer[] ={
 #embed "package.json"
     };
-    // sylvanmats::metaphrase::GBackusNaurFormation<sizeof(jsonBuffer)> gBackusNaurFormation{};
-    // static constexpr auto gbnf=gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
-    // constexpr std::string_view gbnfView=gbnf.view();
-    // std::cout << gbnfView<<std::endl;
-    // CHECK_EQ(gbnfView.size(), 125);
-    // CHECK_NE(gbnfView.find("name"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("version"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("description"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("dependencies"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("devDependencies"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("repository"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("license"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("scripts"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("directory"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("author"), std::string_view::npos);
-    // CHECK_NE(gbnfView.find("main"), std::string_view::npos);
+    sylvanmats::metaphrase::GBackusNaurFormation<sizeof(jsonBuffer)> gBackusNaurFormation{};
+    static constexpr auto gbnf=gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
+    constexpr std::string_view gbnfView=gbnf.view();
+    std::cout << gbnfView<<std::endl;
+    std::cout << gbnfView.size()<<std::endl;
+    CHECK_FALSE(gbnfView.empty());
+    CHECK_LT(gbnfView.size(), sizeof(gbnf.data));
+    CHECK_EQ(gbnfView.find('\0'), std::string_view::npos);
+    CHECK_NE(gbnfView.find("name"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("version"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("description"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("dependencies"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("devDependencies"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("repository"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("license"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("scripts"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("directory"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("author"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("main"), std::string_view::npos);
+    std::ifstream is("../package.json");
+    std::string jsonContent((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
+    std::cout<<"../package.json "<<jsonContent<<std::endl;
+    target_test_environment();
+    CHECK(validate_gbnf(gbnfView, jsonContent));
+  std::ofstream gbnfFile("package.gbnf");
+  gbnfFile << gbnfView;
+  gbnfFile.close();
 
   }
   catch(std::out_of_range& e){

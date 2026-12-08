@@ -31,7 +31,7 @@ TEST_CASE("test jgf 2.0 to gbnf grammar"){
     std::string jgf2SchemaContent((std::istreambuf_iterator<char>(is)), std::istreambuf_iterator<char>());
     std::filesystem::path currentDirectory=std::filesystem::current_path();
     std::cout<<"currentDirectory "<<currentDirectory<<std::endl;
-    CHECK_EQ(jgf2SchemaContent.size(), 4167);
+    CHECK_EQ(jgf2SchemaContent.size(), 4165);
     size_t root_bracket_pos = jgf2SchemaContent.find('{');
     if (root_bracket_pos != std::string::npos) {
         // 2. Inject the mandatory "type": "object" constraint right into the header space

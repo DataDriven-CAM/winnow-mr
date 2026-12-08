@@ -9,6 +9,7 @@
   "license": "MIT",
   "private": null,
   "dependencies": {
+    "cairns": "Sylvan-Materials/cairns",
     "json-thresher": "DataDriven-CAM/json-thresher",
     "urlcpp": "rimmartin/urlcpp",
     "CLI11": "CLIUtils/CLI11",
@@ -26,6 +27,6 @@
     "llama" : "cd cpp_modules/llama && pwd && mkdir -p build && cd build && ccmake -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_EXAMPLES=ON -DCMAKE_INSTALL_PREFIX=`pwd`/../dist .. && make -f Makefile all && make install",
     "build" : "make -j 3 -f Makefile all && cd test && pwd && mkdir -p build/src && ls -lastr ${MODULE_DIRECTORY}/ && make  -j 3 -f Makefile all",
     "clean" : "make clean",
-    "test" : "cnpm build && cd test && pwd && ./test --test-case='test metaphrasing csl-data.json schema to gbnf' "
+    "test" : "cnpm build && cd test && pwd && ./test "
   }
 }
