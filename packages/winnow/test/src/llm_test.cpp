@@ -332,6 +332,91 @@ TEST_SUITE("llm"){
   }
     }
 
+TEST_CASE("test metaphrasing prettierrc.json schema to gbnf") {
+    static constexpr char8_t jsonBuffer[] = {
+        #embed "prettierrc.json"
+    };
+    sylvanmats::metaphrase::GBackusNaurFormation<sizeof(jsonBuffer)> gBackusNaurFormation{};
+    static constexpr auto gbnf = gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
+    constexpr std::string_view gbnfView = gbnf.view();
+    std::cout << "prettierrc gbnf size: " << gbnfView.size() << std::endl;
+
+    CHECK_NE(gbnfView.find("root ::="), std::string_view::npos);
+    CHECK_NE(gbnfView.find("optionsDefinition"), std::string_view::npos);
+    CHECK_NE(gbnfView.find("overridesDefinition"), std::string_view::npos);
+
+    target_test_environment();
+    CHECK(validate_gbnf(gbnfView, R"({
+  "semi": false,
+  "singleQuote": true,
+  "tabWidth": 2,
+  "trailingComma": "all",
+  "arrowParens": "avoid",
+  "overrides": [
+    {
+      "files": "*.cpp",
+      "options": { "tabWidth": 4 }
+    }
+  ]
+})"));
+    CHECK(validate_gbnf(gbnfView, R"("@company/prettier-config")"));
+}
+
+TEST_CASE("test metaphrasing tsconfig.json schema to gbnf") {
+    static constexpr char8_t jsonBuffer[] = {
+        #embed "tsconfig.json"
+    };
+    sylvanmats::metaphrase::GBackusNaurFormation<sizeof(jsonBuffer)> gBackusNaurFormation{};
+    static constexpr auto gbnf = gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
+    constexpr std::string_view gbnfView = gbnf.view();
+    std::cout << "tsconfig gbnf size: " << gbnfView.size() << std::endl;
+
+    CHECK_NE(gbnfView.find("root ::="), std::string_view::npos);
+    CHECK_NE(gbnfView.find("compilerOptions"), std::string_view::npos);
+
+    target_test_environment();
+    CHECK(validate_gbnf(gbnfView, R"({
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+})"));
+}
+
+TEST_CASE("test metaphrasing github-workflow.json schema to gbnf") {
+    static constexpr char8_t jsonBuffer[] = {
+        #embed "github-workflow.json"
+    };
+    sylvanmats::metaphrase::GBackusNaurFormation<sizeof(jsonBuffer)> gBackusNaurFormation{};
+    static constexpr auto gbnf = gBackusNaurFormation(std::u8string_view(jsonBuffer, sizeof(jsonBuffer)));
+    constexpr std::string_view gbnfView = gbnf.view();
+    std::cout << "github-workflow gbnf size: " << gbnfView.size() << std::endl;
+
+    CHECK_NE(gbnfView.find("root ::="), std::string_view::npos);
+    CHECK_NE(gbnfView.find("jobs"), std::string_view::npos);
+
+    target_test_environment();
+    CHECK(validate_gbnf(gbnfView, R"({
+  "name": "Winnow CI",
+  "on": ["push", "pull_request"],
+  "jobs": {
+    "build": {
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        { "uses": "actions/checkout@v4" },
+        { "name": "Build and test", "run": "cnpm test packages/**/*" }
+      ]
+    }
+  }
+})"));
+}
+
     TEST_CASE("test similarity"){
 
         // std::ifstream is("/home/roger/Documents/Crystallography/1506.01455.pdf", std::ios::binary | std::ios::ate);
