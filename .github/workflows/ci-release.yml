@@ -78,7 +78,9 @@ jobs:
       - name: Compile C++ Core (Via Makefile)
         # Invokes your root package script, changing directories and building raw objects
         run: |
+          pwd
           cnpm run compile:core
+          pwd
           make -C packages/winnow
 
       - name: Run Workspace Tests
